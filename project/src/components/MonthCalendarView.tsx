@@ -13,11 +13,22 @@ import {
   EVENT_KIND_COLOURS,
   EVENT_KIND_LABELS,
   eventsOnDate,
-  threeMonthGrids,
   upcomingEvents,
   type CalendarEvent,
   type MonthGrid,
 } from "@/lib/calendar-events";
+import {
+  monthSpanGrid,
+  quarterSpanGrids,
+  shiftSpanAnchor,
+  spanNavLabel,
+  yearSpanGrids,
+  type CalendarSpan,
+} from "@/lib/calendar-range";
+import {
+  loadCalendarSpan,
+  writeCalendarSpan,
+} from "@/lib/calendar-span-view";
 import {
   describeSeriesRule,
   expandSeriesOccurrences,
@@ -32,46 +43,64 @@ type Props = {
   onSeriesChange: (next: CalendarSeries[]) => void;
   timezone?: string;
   onOpenDay?: (dateKey: string) => void;
+  onOpenWeek?: (dateKey: string) => void;
   onAddItem?: (dateKey: string) => void;
+  isDemo?: boolean;
 };
 
+type GridSpan = Extract<CalendarSpan, "month" | "quarter" | "year">;
+
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const WEEKDAYS_NARROW = ["M", "T", "W", "T", "F", "S", "S"];
 const KINDS = Object.keys(EVENT_KIND_LABELS) as CalendarEventKind[];
+const SWITCHER: { id: CalendarSpan; label: string }[] = [
+  { id: "day", label: "Day" },
+  { id: "week", label: "Week" },
+  { id: "month", label: "Month" },
+  { id: "quarter", label: "Quarter" },
+  { id: "year", label: "Year" },
+];
 const SWIPE_MIN = 48;
 
-/** 3-month mini calendar + upcoming list + recurring series rules (US-F1/F2). */
+function asGridSpan(value: CalendarSpan): GridSpan {
+  if (value === "quarter" || value === "year") return value;
+  return "month";
+}
+
+/** Planner Calendar: Day/Week → scheduler; Month/Quarter/Year iPad-style grids. */
 export function MonthCalendarView({
   events,
   series,
   onSeriesChange,
   timezone = "Asia/Kolkata",
   onOpenDay,
+  onOpenWeek,
   onAddItem,
+  isDemo = false,
 }: Props) {
   const bp = useBreakpoint();
   const isPhone = bp === "phone";
-  const [monthOffset, setMonthOffset] = useState(0);
+  const [span, setSpan] = useState<GridSpan>(() =>
+    asGridSpan(loadCalendarSpan()),
+  );
+  const [anchor, setAnchor] = useState(() => new Date());
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const swipeRef = useRef<{ x: number; y: number; id: number } | null>(null);
 
-  const monthAnchor = useMemo(() => {
-    const d = new Date();
-    d.setMonth(d.getMonth() + monthOffset);
-    return d;
-  }, [monthOffset]);
-
-  const grids = useMemo((): MonthGrid[] => {
-    if (isPhone) {
-      return [threeMonthGrids(monthAnchor, timezone)[0]!];
-    }
-    return threeMonthGrids(new Date(), timezone);
-  }, [isPhone, monthAnchor, timezone]);
+  const todayKey = dateKeyInTz(new Date(), timezone);
+  const anchorKey = dateKeyInTz(anchor, timezone);
 
   const weekKeys = useMemo(
-    () => new Set(currentWeekDayKeys(new Date(), timezone)),
-    [timezone],
+    () => new Set(currentWeekDayKeys(anchor, timezone)),
+    [anchor, timezone],
   );
-  const todayKey = dateKeyInTz(new Date(), timezone);
+
+  const grids = useMemo((): MonthGrid[] => {
+    if (span === "quarter") return quarterSpanGrids(anchor, timezone);
+    if (span === "year") return yearSpanGrids(anchor, timezone);
+    return [monthSpanGrid(anchor, timezone)];
+  }, [span, anchor, timezone]);
+
   const upcoming = useMemo(
     () => upcomingEvents(events, new Date(), timezone),
     [events, timezone],
@@ -94,6 +123,25 @@ export function MonthCalendarView({
   const [interval, setInterval] = useState(3);
   const [dayOfMonth, setDayOfMonth] = useState(24);
   const [startDate, setStartDate] = useState(todayKey);
+
+  function persistSpan(next: GridSpan) {
+    setSpan(next);
+    if (!isDemo && typeof localStorage !== "undefined") {
+      writeCalendarSpan(next);
+    }
+  }
+
+  function onSpanChange(next: CalendarSpan) {
+    if (next === "day") {
+      onOpenDay?.(selectedDate || anchorKey || todayKey);
+      return;
+    }
+    if (next === "week") {
+      onOpenWeek?.(selectedDate || anchorKey || todayKey);
+      return;
+    }
+    persistSpan(next);
+  }
 
   function togglePaused(id: string) {
     onSeriesChange(
@@ -131,6 +179,11 @@ export function MonthCalendarView({
     setSelectedDate(dateKey);
   }
 
+  function onMonthTitleClick(grid: MonthGrid) {
+    setAnchor(new Date(Date.UTC(grid.year, grid.monthIndex, 1, 12, 0, 0)));
+    persistSpan("month");
+  }
+
   function onSwipeDown(e: ReactPointerEvent) {
     if (!isPhone) return;
     swipeRef.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
@@ -144,18 +197,35 @@ export function MonthCalendarView({
     const dx = e.clientX - start.x;
     const dy = e.clientY - start.y;
     if (Math.abs(dx) < SWIPE_MIN || Math.abs(dx) < Math.abs(dy)) return;
-    setMonthOffset((o) => o + (dx < 0 ? 1 : -1));
+    setAnchor((a) => shiftSpanAnchor(a, span, dx < 0 ? 1 : -1, timezone));
   }
 
   return (
-    <section className="month-calendar-view" aria-label="3-month calendar">
+    <section className="month-calendar-view" aria-label="Planner calendar">
       <div className="day-grid-meta">
         <h2>Calendar</h2>
         <p className="muted">
-          {isPhone
-            ? "Swipe months · tap a date for the day sheet"
-            : "This month and the next two · tap a date for the day sheet · series expanded on read"}
+          Day / Week open the scheduler · Month / Quarter / Year here
         </p>
+      </div>
+
+      <div
+        className="cal-span-switcher"
+        role="tablist"
+        aria-label="Calendar span"
+      >
+        {SWITCHER.map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            role="tab"
+            aria-selected={span === s.id}
+            className={`tap-target${span === s.id ? " is-active" : " secondary"}`}
+            onClick={() => onSpanChange(s.id)}
+          >
+            {s.label}
+          </button>
+        ))}
       </div>
 
       <ul className="cal-legend" aria-label="Event kind colours">
@@ -171,38 +241,45 @@ export function MonthCalendarView({
         ))}
       </ul>
 
-      {isPhone ? (
-        <div className="month-nav">
-          <button
-            type="button"
-            className="secondary tap-target"
-            onClick={() => setMonthOffset((o) => o - 1)}
-          >
-            Prev
-          </button>
-          <button
-            type="button"
-            className="secondary tap-target"
-            onClick={() => setMonthOffset(0)}
-          >
-            This month
-          </button>
-          <button
-            type="button"
-            className="tap-target"
-            onClick={() => setMonthOffset((o) => o + 1)}
-          >
-            Next
-          </button>
-        </div>
-      ) : null}
+      <div className="month-nav">
+        <button
+          type="button"
+          className="secondary tap-target"
+          onClick={() =>
+            setAnchor((a) => shiftSpanAnchor(a, span, -1, timezone))
+          }
+        >
+          Prev
+        </button>
+        <button
+          type="button"
+          className="secondary tap-target"
+          onClick={() => setAnchor(new Date())}
+        >
+          Today
+        </button>
+        <span className="cal-span-label" aria-live="polite">
+          {spanNavLabel(anchor, span, timezone)}
+        </span>
+        <button
+          type="button"
+          className="tap-target"
+          onClick={() =>
+            setAnchor((a) => shiftSpanAnchor(a, span, 1, timezone))
+          }
+        >
+          Next
+        </button>
+      </div>
 
       <div
-        className={
-          isPhone
-            ? "month-calendar-grid month-calendar-grid-phone"
-            : "month-calendar-grid"
-        }
+        className={[
+          "month-calendar-grid",
+          `month-calendar-grid-${span}`,
+          isPhone ? "month-calendar-grid-phone" : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
         onPointerDown={onSwipeDown}
         onPointerUp={onSwipeUp}
         onPointerCancel={() => {
@@ -210,85 +287,26 @@ export function MonthCalendarView({
         }}
       >
         {grids.map((month) => (
-          <article key={month.key} className="month-panel">
-            <h3>{month.label}</h3>
-            <div className="month-weekdays" aria-hidden>
-              {WEEKDAYS.map((d) => (
-                <span key={d}>{d}</span>
-              ))}
-            </div>
-            <div className="month-weeks" role="grid" aria-label={month.label}>
-              {month.weeks.map((week, wi) => (
-                <div key={`${month.key}-w${wi}`} className="month-week" role="row">
-                  {week.map((dayKey, di) => {
-                    if (!dayKey) {
-                      return (
-                        <div
-                          key={`${month.key}-pad-${wi}-${di}`}
-                          className="month-day month-day-pad"
-                          role="gridcell"
-                        />
-                      );
-                    }
-                    const dayEvents = eventsOnDate(events, dayKey);
-                    const inWeek = weekKeys.has(dayKey);
-                    const isToday = dayKey === todayKey;
-                    const dayNum = Number(dayKey.slice(-2));
-                    return (
-                      <button
-                        key={dayKey}
-                        type="button"
-                        role="gridcell"
-                        className={[
-                          "month-day",
-                          "month-day-btn",
-                          "tap-target",
-                          inWeek ? "month-day-week" : "",
-                          isToday ? "month-day-today" : "",
-                          selectedDate === dayKey ? "month-day-selected" : "",
-                        ]
-                          .filter(Boolean)
-                          .join(" ")}
-                        title={
-                          dayEvents.length
-                            ? dayEvents.map((ev) => ev.label).join(", ")
-                            : `Open ${dayKey}`
-                        }
-                        onClick={() => onSelectDate(dayKey)}
-                      >
-                        <span className="month-day-num">{dayNum}</span>
-                        {dayEvents.length ? (
-                          <span
-                            className="month-day-markers"
-                            aria-label={`${dayEvents.length} events`}
-                          >
-                            {uniqueKinds(dayEvents).map((kind) => (
-                              <span
-                                key={kind}
-                                className="cal-dot"
-                                style={{
-                                  background: EVENT_KIND_COLOURS[kind],
-                                }}
-                              />
-                            ))}
-                          </span>
-                        ) : null}
-                      </button>
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
-          </article>
+          <MonthPanel
+            key={month.key}
+            month={month}
+            events={events}
+            weekKeys={weekKeys}
+            todayKey={todayKey}
+            selectedDate={selectedDate}
+            density={span}
+            onSelectDate={onSelectDate}
+            onTitleClick={
+              span === "year" ? () => onMonthTitleClick(month) : undefined
+            }
+          />
         ))}
       </div>
 
       <BottomSheet
         open={Boolean(selectedDate)}
         title={
-          selectedDate
-            ? formatDayLabel(selectedDate, timezone)
-            : "Day"
+          selectedDate ? formatDayLabel(selectedDate, timezone) : "Day"
         }
         onClose={() => setSelectedDate(null)}
         footer={
@@ -305,6 +323,19 @@ export function MonthCalendarView({
               >
                 Open day
               </button>
+              {onOpenWeek ? (
+                <button
+                  type="button"
+                  className="secondary tap-target"
+                  onClick={() => {
+                    const key = selectedDate;
+                    setSelectedDate(null);
+                    onOpenWeek(key);
+                  }}
+                >
+                  Open week
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="secondary tap-target"
@@ -514,4 +545,133 @@ function uniqueKinds(events: CalendarEvent[]): CalendarEventKind[] {
     out.push(e.kind);
   }
   return out;
+}
+
+function MonthPanel({
+  month,
+  events,
+  weekKeys,
+  todayKey,
+  selectedDate,
+  density,
+  onSelectDate,
+  onTitleClick,
+}: {
+  month: MonthGrid;
+  events: CalendarEvent[];
+  weekKeys: Set<string>;
+  todayKey: string;
+  selectedDate: string | null;
+  density: GridSpan;
+  onSelectDate: (dateKey: string) => void;
+  onTitleClick?: () => void;
+}) {
+  const narrow = density !== "month";
+  const showTitles = density === "month";
+  return (
+    <article
+      className={`month-panel month-panel-${density}`}
+      aria-label={month.label}
+    >
+      {onTitleClick ? (
+        <button
+          type="button"
+          className="month-panel-title-btn tap-target"
+          onClick={onTitleClick}
+        >
+          {density === "year"
+            ? new Intl.DateTimeFormat("en-IN", {
+                month: "short",
+                timeZone: "UTC",
+              }).format(
+                new Date(Date.UTC(month.year, month.monthIndex, 1, 12, 0, 0)),
+              )
+            : month.label}
+        </button>
+      ) : (
+        <h3>{month.label}</h3>
+      )}
+      <div className="month-weekdays" aria-hidden>
+        {(narrow ? WEEKDAYS_NARROW : WEEKDAYS).map((d, i) => (
+          <span key={`${d}-${i}`}>{d}</span>
+        ))}
+      </div>
+      <div className="month-weeks" role="grid" aria-label={month.label}>
+        {month.weeks.map((week, wi) => (
+          <div key={`${month.key}-w${wi}`} className="month-week" role="row">
+            {week.map((dayKey, di) => {
+              if (!dayKey) {
+                return (
+                  <div
+                    key={`${month.key}-pad-${wi}-${di}`}
+                    className="month-day month-day-pad"
+                    role="gridcell"
+                  />
+                );
+              }
+              const dayEvents = eventsOnDate(events, dayKey);
+              const inWeek = weekKeys.has(dayKey);
+              const isToday = dayKey === todayKey;
+              const dayNum = Number(dayKey.slice(-2));
+              const titles = showTitles
+                ? dayEvents.slice(0, 2).map((ev) => ev.label)
+                : [];
+              return (
+                <button
+                  key={dayKey}
+                  type="button"
+                  role="gridcell"
+                  className={[
+                    "month-day",
+                    "month-day-btn",
+                    "tap-target",
+                    inWeek ? "month-day-week" : "",
+                    isToday ? "month-day-today" : "",
+                    selectedDate === dayKey ? "month-day-selected" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                  title={
+                    dayEvents.length
+                      ? dayEvents.map((ev) => ev.label).join(", ")
+                      : `Open ${dayKey}`
+                  }
+                  onClick={() => onSelectDate(dayKey)}
+                >
+                  <span className="month-day-num">{dayNum}</span>
+                  {showTitles && titles.length ? (
+                    <span className="month-day-titles">
+                      {titles.map((t) => (
+                        <span key={t} className="month-day-title">
+                          {t}
+                        </span>
+                      ))}
+                      {dayEvents.length > 2 ? (
+                        <span className="month-day-title muted">
+                          +{dayEvents.length - 2}
+                        </span>
+                      ) : null}
+                    </span>
+                  ) : dayEvents.length ? (
+                    <span
+                      className="month-day-markers"
+                      aria-label={`${dayEvents.length} events`}
+                    >
+                      {uniqueKinds(dayEvents).map((kind) => (
+                        <span
+                          key={kind}
+                          className="cal-dot"
+                          style={{ background: EVENT_KIND_COLOURS[kind] }}
+                        />
+                      ))}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    </article>
+  );
 }

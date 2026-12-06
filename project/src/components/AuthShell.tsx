@@ -1054,7 +1054,12 @@ export function AuthShell() {
             series={calendarSeries}
             onSeriesChange={onCalendarSeriesChange}
             timezone={tz}
+            isDemo={isDemo}
             onOpenDay={(dateKey) => {
+              setAnchorDate(dateKey);
+              setAppView("scheduler");
+            }}
+            onOpenWeek={(dateKey) => {
               setAnchorDate(dateKey);
               setAppView("scheduler");
             }}

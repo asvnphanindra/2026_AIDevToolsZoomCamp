@@ -1582,6 +1582,93 @@ button.nav-active {
   margin-bottom: var(--space-4);
 }
 
+.cal-span-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-bottom: var(--space-3);
+}
+
+.cal-span-switcher button.is-active {
+  font-weight: 650;
+}
+
+.cal-span-label {
+  flex: 1 1 8rem;
+  text-align: center;
+  font-weight: 650;
+  align-self: center;
+}
+
+.month-calendar-grid-month {
+  grid-template-columns: minmax(16rem, 1fr);
+  max-width: 42rem;
+}
+
+.month-calendar-grid-quarter {
+  grid-template-columns: repeat(3, minmax(10rem, 1fr));
+}
+
+.month-calendar-grid-year {
+  grid-template-columns: repeat(4, minmax(8rem, 1fr));
+}
+
+.month-panel-quarter .month-day,
+.month-panel-year .month-day {
+  min-height: 1.65rem;
+  font-size: 0.7rem;
+  padding: 0.1rem;
+}
+
+.month-panel-year .month-day-btn {
+  min-height: 1.75rem;
+}
+
+.month-panel-title-btn {
+  display: block;
+  width: 100%;
+  margin: 0 0 var(--space-2);
+  padding: 0.25rem 0.35rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.95rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.month-day-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 0.05rem;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.month-day-title {
+  display: block;
+  font-size: 0.62rem;
+  line-height: 1.15;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted, #5c6660);
+}
+
+.month-day-today .month-day-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.35rem;
+  min-height: 1.35rem;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent, #0f6b4c) 18%, transparent);
+}
+
 .cal-legend {
   display: flex;
   flex-wrap: wrap;
@@ -1853,8 +1940,17 @@ button.month-day-btn {
 }
 
 @media (max-width: 900px) {
-  .month-calendar-grid {
+  .month-calendar-grid,
+  .month-calendar-grid-month,
+  .month-calendar-grid-quarter,
+  .month-calendar-grid-year {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (min-width: 901px) and (max-width: 1100px) {
+  .month-calendar-grid-year {
+    grid-template-columns: repeat(3, minmax(8rem, 1fr));
   }
 }
 
